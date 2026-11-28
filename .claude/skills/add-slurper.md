@@ -21,4 +21,6 @@ Here are instructions how to add a slurper
 - Add target `import-<recognisable-name>` and `clear-<recognisable-name>` to `Makefile`
 - Call `make create-migrations`
 - Make basic test
+- To `web/concepts/views.py` add the source to number of links in `home`
+- Add the source to `web/concepts/templates/index.html`
 - Call `make fix-files`
