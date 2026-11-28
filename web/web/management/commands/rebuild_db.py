@@ -31,6 +31,7 @@ class Command(BaseCommand):
         call_command("import_lmfdb")
         print("importing data: House of Graphs")
         call_command("import_house_of_graphs")
+        
         print("linking: items with the same name")
         call_command("link_same")
         print("computing concepts")
