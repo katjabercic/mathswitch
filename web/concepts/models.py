@@ -105,7 +105,7 @@ class Item(models.Model):
         AGDA_UNIMATH = "AUm", "Agda Unimath"
         LMFDB = "LMF", "The L-functions and modular forms database"
         HOUSE_OF_GRAPHS = "HoG", "House of Graphs"
-        OEIS = "OEIS", "OEIS"
+        OEIS = "OEIS", "The On-Line Encyclopedia of Integer Sequences"
 
         @staticmethod
         def key():
