@@ -38,6 +38,10 @@ POSTGRES_USER = config("POSTGRES_USER", default=None)
 POSTGRES_PASSWORD = config("POSTGRES_PASSWORD", default=None)
 POSTGRES_HOST = config("POSTGRES_HOST", default=None)
 POSTGRES_PORT = config("POSTGRES_PORT", default="5432")
+# min. trigram similarity (0-1) for the fuzzy concept search; pg_trgm default
+TRIGRAM_SIMILARITY_THRESHOLD = config(
+    "TRIGRAM_SIMILARITY_THRESHOLD", default=0.3, cast=float
+)
 
 IS_POSTGRES_CONFIGURED = all(
     [
@@ -81,6 +85,10 @@ INSTALLED_APPS = [
     "slurper",
     "web",
 ]
+
+# trigram lookups for the fuzzy concept search (Postgres only)
+if USE_POSTGRES and IS_POSTGRES_CONFIGURED:
+    INSTALLED_APPS.append("django.contrib.postgres")
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
@@ -132,6 +140,10 @@ if USE_POSTGRES and IS_POSTGRES_CONFIGURED:
             "PASSWORD": POSTGRES_PASSWORD,
             "HOST": POSTGRES_HOST,
             "PORT": POSTGRES_PORT,
+            "OPTIONS": {
+                "options": "-c pg_trgm.similarity_threshold="
+                f"{TRIGRAM_SIMILARITY_THRESHOLD}"
+            },
         }
     }
 

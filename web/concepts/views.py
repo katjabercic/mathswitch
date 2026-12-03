@@ -1,6 +1,5 @@
 from concepts.models import Concept, Item
-from concepts.utils import normalize_concept_name, search_variants
-from django.db.models import Q
+from concepts.utils import normalize_concept_name
 from django.shortcuts import get_object_or_404, redirect, render
 
 from web.settings import UI_DOMAINS
@@ -80,10 +79,7 @@ def redirect_item_to_concept(request, source, identifier):
 
 
 def results(request, query):
-    name_filter = Q()
-    for variant in search_variants(query):
-        name_filter |= Q(normal_name__contains=variant)
-    concepts = _concepts_in_scope().filter(name_filter)
+    concepts = _concepts_in_scope().search(query)
     context = {
         "query": query,
         "results": [
