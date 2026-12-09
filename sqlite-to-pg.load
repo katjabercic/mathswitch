@@ -1,13 +1,17 @@
 -- Copy web/db.sqlite3 into the (already migrated) Postgres DB configured in web/.env.
 -- https://pgloader.readthedocs.io/en/latest/ref/sqlite.html
--- POSTGRES_* come from the environment (mustache templating). Run from the repo root:
---   podman run --rm --network host --env-file web/.env -v ./web:/data:Z \
---     -v ./sqlite-to-pg.load:/sqlite-to-pg.load:Z \
---     ghcr.io/dimitri/pgloader:latest pgloader /sqlite-to-pg.load
+-- POSTGRES_* come from the environment (mustache templating). Empty values fall
+-- back to pgloader's defaults: PGUSER/$USER, PGPASSWORD/.pgpass, PGHOST/unix
+-- socket, PGDATABASE/user name.
+-- https://pgloader.readthedocs.io/en/latest/command.html
+-- Run from the repo root:
+--   set -a; . web/.env; set +a
+--   PGUSER=${POSTGRES_USER:-$USER} PGPASSWORD=$POSTGRES_PASSWORD \
+--     pgloader sqlite-to-pg.load
 
 LOAD DATABASE
-  FROM sqlite:///data/db.sqlite3
-  INTO postgresql://{{POSTGRES_USER}}:{{POSTGRES_PASSWORD}}@{{POSTGRES_HOST}}:{{POSTGRES_PORT}}/{{POSTGRES_DB}}
+  FROM 'web/db.sqlite3'
+  INTO postgresql://{{POSTGRES_HOST}}:{{POSTGRES_PORT}}/{{POSTGRES_DB}}
 -- no foreign keys: keep the FKs created by `manage.py migrate` (pgloader would
 -- drop them and not recreate them in data-only mode)
 WITH data only, truncate, disable triggers, reset sequences, no foreign keys,
