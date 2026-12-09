@@ -8,8 +8,8 @@ the same thing, and groups them into concepts shown on a web UI.
 
 - Python 3.12 (pyenv, `.python-version`), virtualenv in `venv/`
 - Django 4.2, config via `python-decouple` from `web/.env` (copy `web/.env.example`)
-- SQLite by default (`web/db.sqlite3`); Postgres when `USE_POSTGRES=True` and the
-  `POSTGRES_*` vars are set (`docker compose up -d` starts one)
+- SQLite by default (`web/db.sqlite3`); Postgres when `USE_POSTGRES=True` (empty
+  `POSTGRES_*` vars fall back to libpq defaults) (`docker compose up -d` starts one)
 - Optional: scispacy (keyword extraction), HuggingFace/Ollama/OpenAI/Anthropic
   (categorizer)
 

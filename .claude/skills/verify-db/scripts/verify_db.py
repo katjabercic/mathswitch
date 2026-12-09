@@ -56,7 +56,7 @@ def parse_args():
 def setup_django(db_path: Path):
     """Configure Django to use only the throwaway SQLite file."""
     os.environ["USE_POSTGRES"] = "False"  # env vars override web/.env
-    os.environ["PGVECTOR_DB"] = ""  # don't connect to the vector database
+    os.environ["USE_PGVECTOR"] = "False"  # don't connect to the vector database
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "web.settings")
     sys.path.insert(0, str(WEB_DIR))
 
