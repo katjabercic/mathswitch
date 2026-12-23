@@ -4,8 +4,10 @@ from concepts.utils import (
     UnionFind,
     humanize_concept_name,
     normalize_concept_name,
+    search_variants,
 )
-from django.db import models
+from django.db import connections, models
+from django.db.models import Q
 from django.db.utils import IntegrityError
 
 
@@ -14,7 +16,38 @@ class Domain(models.TextChoices):
     PHYSICS = "phys", "Physics"
 
 
+class ConceptQuerySet(models.QuerySet):
+    def search(self, query):
+        """Concepts whose ``normal_name`` matches ``query``.
+
+        On Postgres this is a fuzzy trigram search (pg_trgm) ranked by
+        similarity; elsewhere it falls back to substring matching.
+        """
+        variants = search_variants(query)
+        name_filter = Q()
+        for variant in variants:
+            name_filter |= Q(normal_name__contains=variant)
+        if connections[self.db].vendor != "postgresql":
+            return self.filter(name_filter)
+
+        from django.contrib.postgres.search import TrigramSimilarity
+
+        for variant in variants:
+            name_filter |= Q(normal_name__trigram_similar=variant)
+        return (
+            self.filter(name_filter)
+            .annotate(
+                similarity=TrigramSimilarity(
+                    "normal_name", normalize_concept_name(query)
+                )
+            )
+            .order_by("-similarity", "normal_name")
+        )
+
+
 class Concept(models.Model):
+    objects = ConceptQuerySet.as_manager()
+
     name = models.CharField(max_length=200, null=True)
     normal_name = models.CharField(max_length=200, null=True)
     description = models.TextField(null=True)

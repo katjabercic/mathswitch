@@ -33,20 +33,24 @@ DEBUG = True
 
 USE_POSTGRES = config("USE_POSTGRES", default=False, cast=bool)
 
-POSTGRES_DB = config("POSTGRES_DB", default=None)
-POSTGRES_USER = config("POSTGRES_USER", default=None)
-POSTGRES_PASSWORD = config("POSTGRES_PASSWORD", default=None)
-POSTGRES_HOST = config("POSTGRES_HOST", default=None)
-POSTGRES_PORT = config("POSTGRES_PORT", default="5432")
-
-IS_POSTGRES_CONFIGURED = all(
-    [
-        POSTGRES_DB,
-        POSTGRES_USER,
-        POSTGRES_PASSWORD,
-        POSTGRES_HOST,
-    ]
+# empty values fall back to libpq defaults (PG* env vars, local socket, 5432)
+POSTGRES_DB = config("POSTGRES_DB", default="")
+POSTGRES_USER = config("POSTGRES_USER", default="")
+POSTGRES_PASSWORD = config("POSTGRES_PASSWORD", default="")
+POSTGRES_HOST = config("POSTGRES_HOST", default="")
+POSTGRES_PORT = config("POSTGRES_PORT", default="")
+# min. trigram similarity (0-1) for the fuzzy concept search; pg_trgm default
+TRIGRAM_SIMILARITY_THRESHOLD = config(
+    "TRIGRAM_SIMILARITY_THRESHOLD", default=0.3, cast=float
 )
+
+# Optional pgvector database, used only by the categorizer app
+USE_PGVECTOR = config("USE_PGVECTOR", default=False, cast=bool)
+PGVECTOR_DB = config("PGVECTOR_DB", default="")
+PGVECTOR_USER = config("PGVECTOR_USER", default="")
+PGVECTOR_PASSWORD = config("PGVECTOR_PASSWORD", default="")
+PGVECTOR_HOST = config("PGVECTOR_HOST", default="")
+PGVECTOR_PORT = config("PGVECTOR_PORT", default="")
 
 ALLOWED_HOSTS = ["*"]
 
@@ -65,6 +69,10 @@ INSTALLED_APPS = [
     "slurper",
     "web",
 ]
+
+# trigram lookups for the fuzzy concept search (Postgres only)
+if USE_POSTGRES:
+    INSTALLED_APPS.append("django.contrib.postgres")
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
@@ -107,7 +115,7 @@ DATABASES = {
     }
 }
 
-if USE_POSTGRES and IS_POSTGRES_CONFIGURED:
+if USE_POSTGRES:
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.postgresql",
@@ -116,8 +124,24 @@ if USE_POSTGRES and IS_POSTGRES_CONFIGURED:
             "PASSWORD": POSTGRES_PASSWORD,
             "HOST": POSTGRES_HOST,
             "PORT": POSTGRES_PORT,
+            "OPTIONS": {
+                "options": "-c pg_trgm.similarity_threshold="
+                f"{TRIGRAM_SIMILARITY_THRESHOLD}"
+            },
         }
     }
+
+if USE_PGVECTOR:
+    DATABASES["vectors"] = {
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": PGVECTOR_DB,
+        "USER": PGVECTOR_USER,
+        "PASSWORD": PGVECTOR_PASSWORD,
+        "HOST": PGVECTOR_HOST,
+        "PORT": PGVECTOR_PORT,
+    }
+
+DATABASE_ROUTERS = ["categorizer.db_router.VectorRouter"]
 
 
 # Password validation
