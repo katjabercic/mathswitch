@@ -14,6 +14,12 @@ class Command(BaseCommand):
         call_command("clear_lmfdb")
         print("clearing data: House of Graphs")
         call_command("clear_house_of_graphs")
+        print(
+            "clearing data: OEIS "
+            "(skipped if the OEIS slurper ran in the last 7 days; "
+            "use `clear_oeis --force` to override)"
+        )
+        call_command("clear_oeis")
         print("clearing data: Wikidata")
         call_command("clear_wikidata")
         print("clearing data: concepts")
@@ -31,6 +37,13 @@ class Command(BaseCommand):
         call_command("import_lmfdb")
         print("importing data: House of Graphs")
         call_command("import_house_of_graphs")
+        # OEIS should be last
+        print(
+            "importing data: OEIS "
+            "(skipped if the OEIS slurper ran in the last 7 days; "
+            "use `import_oeis --force` to override)"
+        )
+        call_command("import_oeis")
         print("linking: items with the same name")
         call_command("link_same")
         print("computing concepts")
