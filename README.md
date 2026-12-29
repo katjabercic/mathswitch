@@ -94,6 +94,9 @@ so an interrupted run continues where it stopped.
 Relationship targets we have not imported are stored as items with
 `is_reference=True`. They never become concepts and are not shown in the UI.
 
+Concept pages and search results list related concepts. A search also includes concepts
+studied by a field whose name starts with the query: `ring` finds what ring theory studies.
+
 #### Adding relationships to an existing (production) database
 
 Back up the database and set `MATHSWITCH_CONTACT_EMAIL` in `web/.env` first. After

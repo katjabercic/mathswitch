@@ -320,6 +320,19 @@ class Relationship(models.Model):
     """A kind of relationship between items, e.g. Wikidata's "studied by"."""
 
     WD_DIFFERENT_FROM = "P1889"
+    STUDIES = "studies"
+    # How a Wikidata relationship reads from its target; symmetric ones are absent.
+    WD_INVERSE_NAMES = {
+        "P2579": STUDIES,
+        "P2578": "studied by",
+        "P279": "has subclass",
+        "P31": "has instance",
+        "P361": "has part(s)",
+        "P527": "part of",
+        "P1269": "has facet",
+    }
+    # Names that mean the same as an inverse name above.
+    WD_NAMES = {"P2578": STUDIES}
 
     source = models.CharField(max_length=4, choices=Item.Source.choices)
     identifier = models.CharField(max_length=300)
@@ -356,6 +369,41 @@ class ItemRelationshipQuerySet(models.QuerySet):
                 different[source_id].add(target_id)
                 different[target_id].add(source_id)
         return different
+
+    def related_concepts(self, concepts, domains):
+        """Concepts related to ``concepts``, in either direction.
+
+        Returns ``{concept id: {relationship name: {normal_name: name}}}``, where
+        the relationship name reads from the given concept. Reference items have
+        no concept, so they are left out.
+        """
+        related = defaultdict(lambda: defaultdict(dict))
+        ids = [concept.pk for concept in concepts]
+        for this, other, names in (
+            ("source_item", "target_item", Relationship.WD_NAMES),
+            ("target_item", "source_item", Relationship.WD_INVERSE_NAMES),
+        ):
+            rows = (
+                self.filter(
+                    **{
+                        f"{this}__concept__in": ids,
+                        f"{other}__concept__domain__in": domains,
+                    }
+                )
+                .exclude(**{f"{this}__concept": models.F(f"{other}__concept")})
+                .order_by("relationship__name", f"{other}__concept__name")
+                .values_list(
+                    f"{this}__concept",
+                    "relationship__identifier",
+                    "relationship__name",
+                    f"{other}__concept__normal_name",
+                    f"{other}__concept__name",
+                )
+            )
+            for concept_id, identifier, relationship_name, normal_name, name in rows:
+                label = names.get(identifier, relationship_name)
+                related[concept_id][label][normal_name] = humanize_concept_name(name)
+        return related
 
     def to_tuples(self):
         for relationship in self.select_related("source_item", "target_item"):

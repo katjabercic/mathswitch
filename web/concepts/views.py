@@ -1,6 +1,6 @@
 from collections import Counter
 
-from concepts.models import Concept, Item
+from concepts.models import Concept, Item, ItemRelationship, Relationship
 from concepts.utils import normalize_concept_name
 from django.shortcuts import get_object_or_404, redirect, render
 
@@ -15,6 +15,44 @@ def _items_in_scope():
     return Item.objects.eligible().filter(domain__in=UI_DOMAINS)
 
 
+def _related_group(name, concepts):
+    return {
+        "name": name,
+        "concepts": [
+            {"normal_name": normal_name, "display_name": display_name}
+            for normal_name, display_name in sorted(
+                concepts.items(), key=lambda concept: concept[1].casefold()
+            )
+        ],
+    }
+
+
+def _related_to_concept(concept):
+    related = ItemRelationship.objects.related_concepts([concept], UI_DOMAINS)
+    return [_related_group(*group) for group in related[concept.pk].items()]
+
+
+def _related_to_search(query, concepts):
+    """Concepts related to the one named ``query``, and those studied by a field
+    whose name starts with it (``ring`` -> ``ring theory`` -> ``ideal``)."""
+    slug = normalize_concept_name(query)
+    if not slug:
+        return []
+    exact = [c for c in concepts if c.normal_name == slug]
+    fields = [c for c in concepts if c.normal_name.startswith(f"{slug}-")]
+    related = ItemRelationship.objects.related_concepts(exact + fields, UI_DOMAINS)
+    groups = [
+        _related_group(*group)
+        for concept in exact
+        for group in related[concept.pk].items()
+    ]
+    for field in fields:
+        studied = related[field.pk].get(Relationship.STUDIES)
+        if studied:
+            groups.append(_related_group(f"studied by {field.display_name}", studied))
+    return groups
+
+
 def concept(request, name):
     try:
         concept = _concepts_in_scope().get(normal_name=name)
@@ -27,7 +65,8 @@ def concept(request, name):
                     item.to_dict()
                     for item in _items_in_scope().filter(concept=concept.id)
                 ],
-            }
+            },
+            "related": _related_to_concept(concept),
         }
         # Only when reached via search (carries ?q=) do we offer the broader
         # results list, so direct/linked visits stay clean.
@@ -84,10 +123,11 @@ def redirect_item_to_concept(request, source, identifier):
 
 
 def results(request, query):
-    concepts = _concepts_in_scope().search(query)
+    concepts = list(_concepts_in_scope().search(query))
     name_counts = Counter(concept.display_name.casefold() for concept in concepts)
     context = {
         "query": query,
+        "related": _related_to_search(query, concepts),
         "results": [
             {
                 "normal_name": concept.normal_name,
