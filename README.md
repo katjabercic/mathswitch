@@ -113,15 +113,35 @@ python web/manage.py import_wikidata_relationships --limit 100
 python web/manage.py import_wikidata_relationships --batch-size 50
 
 # rebuild the concepts, so that items marked "different from" are separated
-python web/manage.py clear_concepts && python web/manage.py compute_concepts
+python web/manage.py compute_concepts
 ```
 
 If the import logs `could not load`, run it again to retry the failed items before
-rebuilding the concepts. The site has no concepts from `clear_concepts` until
-`compute_concepts` finishes.
+rebuilding the concepts.
 
-When different concepts share a name, one keeps the plain URL (`/concept/lattice`)
-and the others get an identifier (`/concept/lattice-q1096885`).
+### Concepts and ambiguous names
+
+`compute_concepts` replaces all concepts with new ones, computed from the items in the
+database (nothing is imported). Run it after every import and `link_same`. The old
+concepts stay visible until the new ones are ready.
+
+If the database was filled before entries from nLab, MathWorld, ProofWiki, Encyclopedia of
+Mathematics and OEIS were linked to their Wikidata items, add those links first. This
+takes a few minutes and does not import any items:
+
+```bash
+python web/manage.py import_wikidata --links-only
+python web/manage.py compute_concepts
+```
+
+Items are the same concept if a source links them, unless Wikidata says they are
+"different from" each other. Equal names count less: every Wikidata item is a separate
+thing, so two of them are never joined because of their name. An entry without a link to
+Wikidata joins the Wikidata item with its name, unless there are several.
+
+When concepts share a name, one keeps the plain URL (`/concept/lattice`) and the others
+get an identifier (`/concept/lattice-q1096885`). Their pages link to each other under
+"Other meanings".
 
 ### To run the categorizer
 The categorizer is setup to work with several models, divided into free and paid.

@@ -1,6 +1,6 @@
 from unittest.mock import Mock, patch
 
-from concepts.models import Item
+from concepts.models import Item, Link
 from django.core.management import CommandError, call_command
 from django.test import TestCase
 
@@ -86,6 +86,29 @@ class WikidataSlurperTest(TestCase):
         for query in details:
             self.assertIn("VALUES ?item { wd:Q1 }", query)
         self.assertEqual(Item.objects.get().identifier, "Q1")
+
+    def test_links_only_links_other_sources_to_wikidata_without_new_items(self):
+        for source, identifier in (("Wd", "Q1"), ("nL", "ring"), ("WpEN", "Ring")):
+            Item.objects.create(
+                source=source, identifier=identifier, url=WD, name="ring"
+            )
+        row = {
+            "item": {"value": WD + "Q1"},
+            "nlabID": {"value": "ring"},
+            "wp_en": {"value": "https://en.wikipedia.org/wiki/Ring"},
+        }
+        unknown = {"item": {"value": WD + "Q2"}, "nlabID": {"value": "group"}}
+        slurper = self.module.WikidataSlurper(Item.Source.NLAB, "")
+        with (
+            patch.object(self.module, "SLURPERS", [slurper]),
+            patch.object(slurper, "fetch_all", return_value=[row, unknown]),
+        ):
+            call_command("import_wikidata", "--links-only")
+        self.assertEqual(
+            set(Link.objects.values_list("source__source", "destination__source")),
+            {("nL", "Wd"), ("nL", "WpEN")},
+        )
+        self.assertEqual(Item.objects.count(), 3)
 
     def test_command_rejects_non_positive_limit(self):
         with self.assertRaises(CommandError):

@@ -46,6 +46,12 @@ def _items_in_scope():
     return Item.objects.eligible().filter(domain__in=UI_DOMAINS)
 
 
+def _source_names(concept):
+    items = _items_in_scope().filter(concept=concept)
+    names = {SOURCE_SITES[item.source][0] for item in items.only("source")}
+    return "from " + ", ".join(sorted(names)) if names else ""
+
+
 def _related_group(name, concepts):
     return {
         "name": name,
@@ -98,6 +104,15 @@ def concept(request, name):
                 ],
             },
             "related": _related_to_concept(concept),
+            "other_meanings": [
+                {
+                    "normal_name": other.normal_name,
+                    "display_name": other.display_name,
+                    "description": other.description or _source_names(other),
+                }
+                for other in concept.other_meanings()
+                if other.domain in UI_DOMAINS
+            ],
         }
         # Only when reached via search (carries ?q=) do we offer the broader
         # results list, so direct/linked visits stay clean.
