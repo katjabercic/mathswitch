@@ -178,7 +178,8 @@ class ReferenceItemVisibilityTest(TestCase):
         make_item("Q9", "branch of mathematics", is_reference=True)
         self.assertEqual(self.client.get("/concept/Wd/Q9").status_code, 404)
         response = self.client.get("/")
-        self.assertEqual(response.context["number_of_links"]["wikidata"], 0)
+        counts = {s["id"]: s["count"] for s in response.context["sources"]}
+        self.assertEqual(counts[Item.Source.WIKIDATA], 0)
 
 
 class WikidataImportTest(NoSleepMixin, TransactionTestCase):

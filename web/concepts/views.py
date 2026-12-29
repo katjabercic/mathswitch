@@ -2,9 +2,40 @@ from collections import Counter
 
 from concepts.models import Concept, Item, ItemRelationship, Relationship
 from concepts.utils import normalize_concept_name
+from django.core.paginator import Paginator
+from django.db.models import Count
+from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 
 from web.settings import UI_DOMAINS
+
+PAGE_SIZE = 100
+
+# Name and website of each source, in the order shown on the homepage.
+SOURCE_SITES = {
+    Item.Source.WIKIDATA: (
+        "Wikidata",
+        "https://www.wikidata.org/wiki/Wikidata:Main_Page",
+    ),
+    Item.Source.WIKIPEDIA_EN: (
+        "Wikipedia (EN)",
+        "https://en.m.wikipedia.org/wiki/Main_Page",
+    ),
+    Item.Source.NLAB: ("nLab", "https://ncatlab.org/nlab/show/HomePage"),
+    Item.Source.MATHWORLD: ("Mathworld", "https://mathworld.wolfram.com"),
+    Item.Source.PROOF_WIKI: ("ProofWiki", "https://proofwiki.org/wiki/Main_Page"),
+    Item.Source.ENCYCLOPEDIA_OF_MATHEMATICS: (
+        "Encyclopedia of mathematics",
+        "https://encyclopediaofmath.org/wiki/Main_Page",
+    ),
+    Item.Source.AGDA_UNIMATH: (
+        "Agda Unimath",
+        "https://unimath.github.io/agda-unimath/",
+    ),
+    Item.Source.LMFDB: ("LMFDB", "https://www.lmfdb.org/"),
+    Item.Source.HOUSE_OF_GRAPHS: ("House of Graphs", "https://houseofgraphs.org/"),
+    Item.Source.OEIS: ("OEIS", "https://oeis.org/"),
+}
 
 
 def _concepts_in_scope():
@@ -85,23 +116,15 @@ def home(request):
             c.display_name for c in _concepts_in_scope() if c.normal_name is not None
         )
     )
-    items = _items_in_scope()
+    counts = dict(
+        _items_in_scope().order_by().values_list("source").annotate(Count("id"))
+    )
     context = {
         "concepts": autocomplete_names,
-        "number_of_links": {
-            "wikidata": items.filter(source=Item.Source.WIKIDATA).count(),
-            "wikipedia_en": items.filter(source=Item.Source.WIKIPEDIA_EN).count(),
-            "nlab": items.filter(source=Item.Source.NLAB).count(),
-            "mathworld": items.filter(source=Item.Source.MATHWORLD).count(),
-            "proof_wiki": items.filter(source=Item.Source.PROOF_WIKI).count(),
-            "encyclopedia_of_mathematics": items.filter(
-                source=Item.Source.ENCYCLOPEDIA_OF_MATHEMATICS
-            ).count(),
-            "agda_unimath": items.filter(source=Item.Source.AGDA_UNIMATH).count(),
-            "lmfdb": items.filter(source=Item.Source.LMFDB).count(),
-            "house_of_graphs": items.filter(source=Item.Source.HOUSE_OF_GRAPHS).count(),
-            "oeis": items.filter(source=Item.Source.OEIS).count(),
-        },
+        "sources": [
+            {"id": source, "name": name, "url": url, "count": counts.get(source, 0)}
+            for source, (name, url) in SOURCE_SITES.items()
+        ],
     }
     return render(request, "index.html", context)
 
@@ -110,7 +133,33 @@ def data_sources(request):
     return render(request, "data_sources.html")
 
 
+def _source_entries(request, source):
+    if source not in SOURCE_SITES:
+        raise Http404(f"Unknown source: {source}")
+    name, url = SOURCE_SITES[source]
+    items = (
+        _items_in_scope()
+        .filter(source=source)
+        .select_related("concept")
+        .defer("article_text", "keywords", "meta")
+        .order_by("name", "id")
+    )
+    page = Paginator(items, PAGE_SIZE).get_page(request.GET.get("page"))
+    context = {
+        "source": {"id": source, "name": name, "url": url},
+        "page": page,
+        "entries": [
+            {**item.to_dict(), "has_concept": item.concept_id is not None}
+            for item in page
+        ],
+    }
+    return render(request, "source.html", context)
+
+
 def search(request):
+    source = request.GET.get("source")
+    if source:
+        return _source_entries(request, source)
     search_value = request.GET.get("q") or ""
     slug = normalize_concept_name(search_value)
     return redirect(f"/concept/{slug}?q={slug}")
@@ -125,9 +174,11 @@ def redirect_item_to_concept(request, source, identifier):
 def results(request, query):
     concepts = list(_concepts_in_scope().search(query))
     name_counts = Counter(concept.display_name.casefold() for concept in concepts)
+    page = Paginator(concepts, PAGE_SIZE).get_page(request.GET.get("page"))
     context = {
         "query": query,
-        "related": _related_to_search(query, concepts),
+        "page": page,
+        "related": _related_to_search(query, concepts) if page.number == 1 else [],
         "results": [
             {
                 "normal_name": concept.normal_name,
@@ -139,7 +190,7 @@ def results(request, query):
                     else None
                 ),
             }
-            for concept in concepts
+            for concept in page
         ],
     }
     return render(request, "results.html", context)

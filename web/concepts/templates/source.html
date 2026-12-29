@@ -1,0 +1,22 @@
+{% extends 'base.html' %}
+
+{% block content %}
+
+<h2>Entries from {{ source.name }}</h2>
+
+<p>{{ page.paginator.count }} entries, <a href="{{ source.url }}">source</a></p>
+
+<ul id="results">
+  {% for entry in entries %}
+    <li>
+      {% if entry.has_concept %}<a href="/concept/{{ entry.normal_name }}">{{ entry.display_name }}</a>{% else %}{{ entry.display_name }}{% endif %}
+      (<a href="{{ entry.url }}">original</a>)
+    </li>
+  {% endfor %}
+</ul>
+
+{% with "source="|add:source.id|add:"&" as page_params %}
+  {% include "pagination.html" %}
+{% endwith %}
+
+{% endblock %}
