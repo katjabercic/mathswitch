@@ -5,7 +5,9 @@ import urllib.parse
 import requests
 from concepts.models import Item
 from django.db.utils import IntegrityError
+from slurper.source_wikidata_relationships import WD_RELATIONSHIP_SLURPER
 from slurper.wd_raw_item import WD_OTHER_SOURCES, BaseWdRawItem
+from slurper.wikidata_service import get_headers, run_sparql_query
 
 from web.settings import (
     IMPORT_MATH_ENTITIES,
@@ -24,6 +26,7 @@ KNOWN_EXCLUDED_CATEGORIES = [
     "wd:Q21199",
     # positive integers
     "wd:Q28920044",
+    "wd:Q16317911",
     # countries
     "wd:Q6256",
     # philosophical concepts
@@ -74,22 +77,59 @@ RESULT_EXCLUDED_CATEGORIES = _load_excluded_categories_from_results()
 EXCLUDED_CATEGORIES = KNOWN_EXCLUDED_CATEGORIES + RESULT_EXCLUDED_CATEGORIES
 
 
-# These are added to every query:
-#   - Optional image: Fetches image if available
-#   - Optional Wikipedia link: Gets English Wikipedia article
-#   - Excludes natural numbers (FILTER NOT EXISTS)
-#   - Excludes humans (FILTER NOT EXISTS)
-#   - Label service: Automatically fetches English labels and descriptions
-#
-#   The class fetches mathematical concepts from Wikidata while
-#   filtering out unwanted items like people and natural numbers.
-
-
 class WikidataSlurper:
-    SPARQL_URL = "https://query.wikidata.org/sparql"
+    """Fetches concepts from Wikidata in two steps.
 
-    SPARQL_QUERY_OPTIONS = (
-        """
+    1. ``fetch_ids`` finds the matching items, without humans and the excluded
+       categories.
+    2. ``fetch_details`` loads label, description, aliases, image, Wikipedia
+       article and external identifiers for one batch of items.
+
+    Doing both in one query exceeds the 60 s limit of the Wikidata endpoint.
+    """
+
+    # Every failed batch has already been retried.
+    MAX_CONSECUTIVE_FAILURES = 3
+
+    def __init__(self, source, query, domain=Item.Domain.MATHEMATICS):
+        self.source = source
+        self.domain = domain
+        self.query = query
+        self.page_size = WIKIDATA_PAGE_SIZE
+        self.limit = None
+
+    def build_ids_query(self):
+        return (
+            "SELECT DISTINCT ?item WHERE {"
+            + self.query
+            + """
+  FILTER NOT EXISTS {
+    VALUES ?excludedType { """
+            + " ".join(EXCLUDED_CATEGORIES)
+            + """ }
+    ?item wdt:P31 ?excludedType .
+  }
+  # except for humans
+  FILTER NOT EXISTS { ?item wdt:P31 wd:Q5 . }
+}
+"""
+        )
+
+    def build_details_query(self, ids):
+        return (
+            """
+SELECT
+  DISTINCT ?item ?itemLabel ?itemDescription ?image ?wp_en
+  (GROUP_CONCAT(DISTINCT ?itemAltLabel; separator=", ") AS ?aliases)
+ """
+            + self._sparql_source_vars_select()
+            + """
+WHERE {
+  VALUES ?item { """
+            + " ".join(f"wd:{identifier}" for identifier in ids)
+            + " }\n"
+            + self._sparql_source_vars_triples()
+            + """
   OPTIONAL
   { ?item wdt:P18 ?image . }
   OPTIONAL
@@ -100,39 +140,9 @@ class WikidataSlurper:
   }
   OPTIONAL
   { ?item skos:altLabel ?itemAltLabel . FILTER (lang(?itemAltLabel) = "en") }
-  # except for natural numbers and positive integers
-  FILTER NOT EXISTS {
-    VALUES ?excludedType { """
-        + " ".join(EXCLUDED_CATEGORIES)
-        + """ }
-    ?item wdt:P31 ?excludedType .
-  }
-  # except for humans
-  FILTER NOT EXISTS{ ?item wdt:P31 wd:Q5 . }
   # collect the label and description
   SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
 }
-"""
-    )
-
-    def __init__(self, source, query, domain=Item.Domain.MATHEMATICS):
-        self.source = source
-        self.domain = domain
-        self.page_size = WIKIDATA_PAGE_SIZE
-        self.base_query = (
-            """
-SELECT
-  DISTINCT ?item ?itemLabel ?itemDescription ?image ?wp_en
-  (GROUP_CONCAT(DISTINCT ?itemAltLabel; separator=", ") AS ?aliases)
- """
-            + self._sparql_source_vars_select()
-            + """
-WHERE {
-"""
-            + query
-            + self._sparql_source_vars_triples()
-            + self.SPARQL_QUERY_OPTIONS
-            + """
 GROUP BY ?item ?itemLabel ?itemDescription ?image ?wp_en """
             + " ".join([f"?{src['json_key']}" for src in WD_OTHER_SOURCES.values()])
             + """
@@ -156,87 +166,54 @@ ORDER BY ?item
 
         return "\n".join(map(to_triple, WD_OTHER_SOURCES.values()))
 
-    def fetch_page(self, offset):
-        query = self.base_query + f"LIMIT {self.page_size} OFFSET {offset}\n"
-        headers = self.get_headers()
-        retry_delays = [5, 10, 30, 60]
-        max_retries = len(retry_delays) + 1
-        for attempt in range(max_retries):
-            try:
-                response = requests.get(
-                    self.SPARQL_URL,
-                    params={"format": "json", "query": query},
-                    headers=headers,
-                    timeout=(10, 120),
-                )
-                if response.status_code in (429, 500, 502, 503, 504):
-                    if attempt < max_retries - 1:
-                        delay = retry_delays[attempt]
-                        logging.info(
-                            f"[{self.source.label}] retryable status "
-                            f"{response.status_code}, "
-                            f"waiting {delay}s..."
-                        )
-                        time.sleep(delay)
-                        continue
-                    else:
-                        logging.error(
-                            f"[{self.source.label}] giving up after "
-                            f"{max_retries} attempts "
-                            f"(status {response.status_code})"
-                        )
-                        return []
+    def fetch_ids(self):
+        """Return the identifiers of all matching items, or None on failure."""
+        rows = run_sparql_query(self.build_ids_query(), self.source.label)
+        if rows is None:
+            return None
+        ids = {row["item"]["value"].split("/")[-1] for row in rows}
+        return sorted(ids, key=lambda identifier: int(identifier[1:]))[: self.limit]
 
-                response.raise_for_status()
-                return response.json()["results"]["bindings"]
-
-            except requests.exceptions.RequestException as e:
-                if attempt < max_retries - 1:
-                    delay = retry_delays[attempt]
-                    logging.info(
-                        f"[{self.source.label}] request failed ({e}), "
-                        f"retrying in {delay}s..."
-                    )
-                    time.sleep(delay)
-                else:
-                    logging.error(
-                        f"[{self.source.label}] giving up after "
-                        f"{max_retries} attempts: {e}"
-                    )
-                    return []
-        return []
+    def fetch_details(self, ids):
+        """Return raw JSON results for the given items, or None on failure."""
+        return run_sparql_query(self.build_details_query(ids), self.source.label)
 
     def fetch_pages(self):
         """Yield one page of raw JSON results at a time."""
-        offset = 0
-        page = 1
-        while True:
-            logging.info(
-                f"[{self.source.label}] fetching page {page} "
-                f"(offset={offset}, limit={self.page_size})..."
-            )
-            data = self.fetch_page(offset)
-            if not data:
-                logging.info(
-                    f"[{self.source.label}] page {page} returned 0 items, done."
+        ids = self.fetch_ids()
+        if ids is None:
+            logging.error(f"[{self.source.label}] could not find items, skipping.")
+            return
+        logging.info(f"[{self.source.label}] found {len(ids)} items.")
+        failures = 0
+        for start in range(0, len(ids), self.page_size):
+            if start:
+                time.sleep(1)
+            end = start + self.page_size
+            batch = ids[start:end]
+            data = self.fetch_details(batch)
+            if data is None:
+                logging.error(
+                    f"[{self.source.label}] could not load {len(batch)} items "
+                    f"({batch[0]} to {batch[-1]})."
                 )
-                break
+                failures += 1
+                if failures == self.MAX_CONSECUTIVE_FAILURES:
+                    logging.error(
+                        f"[{self.source.label}] stopping after {failures} failed "
+                        f"batches in a row; "
+                        f"{max(len(ids) - end, 0)} items not attempted."
+                    )
+                    return
+                continue
+            failures = 0
             logging.info(
-                f"[{self.source.label}] page {page} returned {len(data)} items."
+                f"[{self.source.label}] loaded {start + len(batch)}/{len(ids)} items."
             )
             yield data
-            if len(data) < self.page_size:
-                break
-            offset += self.page_size
-            page += 1
-            time.sleep(1)
 
     def get_headers(self):
-        return {
-            "User-Agent": f"MathSwitch/1.0 ({MATHSWITCH_CONTACT_EMAIL})",
-            "Accept": "application/json",
-            "Accept-Language": "en-US,en;q=0.9",
-        }
+        return get_headers()
 
     def fetch_article(self, json_item, index=None, total=None):
         global _missing_email_logged
@@ -388,10 +365,14 @@ ORDER BY ?item
     def save_items(self):
         raw_data = self.fetch_all()
         total_saved = 0
+        new_wikidata_items = []
         for item in self._get_items_from_page(raw_data):
             try:
+                item.take_over_reference()
                 item.save()
                 total_saved += 1
+                if item.source == Item.Source.WIKIDATA:
+                    new_wikidata_items.append(item)
             except IntegrityError:
                 logging.info(
                     f"Item {item.source} {item.identifier} is already in the database."
@@ -399,6 +380,7 @@ ORDER BY ?item
         logging.info(
             f"[{self.source.label}] save_items finished: {total_saved} items total."
         )
+        WD_RELATIONSHIP_SLURPER.save_relationships(new_wikidata_items)
 
     def save_links(self):
         raw_data = self.fetch_all()

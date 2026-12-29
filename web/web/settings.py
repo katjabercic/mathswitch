@@ -207,6 +207,10 @@ LOGGING = {
 
 # Pageable config
 WIKIDATA_PAGE_SIZE = config("WIKIDATA_PAGE_SIZE", default=1000, cast=int)
+# Number of items per query when loading Wikidata relationships
+WIKIDATA_RELATIONSHIP_BATCH_SIZE = config(
+    "WIKIDATA_RELATIONSHIP_BATCH_SIZE", default=10, cast=int
+)
 
 # Feature flags
 IMPORT_MATH_ENTITIES = config("IMPORT_MATH_ENTITIES", default=True, cast=bool)

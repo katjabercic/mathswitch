@@ -6,3 +6,5 @@ __pycache__
 ./web/classifier_reports
 .claude/settings.local.json
 test-local*.sh
+
+**/todo.txt

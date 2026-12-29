@@ -5,13 +5,15 @@ from unidecode import unidecode
 
 
 class UnionFind:
-    item_to_element: Dict[Any, int] = {}
-    components: Dict[int, List[int]] = {}
-    element_links: List[Tuple[int, int]] = []
-
-    def __init__(self, items, links):
+    def __init__(self, items, links, conflicts=()):
         """Initialize union-find with a list of items
-        and a list of links given as pairs of items."""
+        and a list of links given as pairs of items.
+
+        Items in a ``conflicts`` pair never end up in the same component: a link
+        that would join them is ignored, so earlier links take precedence."""
+        self.item_to_element: Dict[Any, int] = {}
+        self.components: Dict[int, List[int]] = {}
+        self.element_links: List[Tuple[int, int]] = []
         self.size = len(items)
         self.item_list = list(items)
         self.parent = [i for i in range(self.size)]
@@ -21,6 +23,14 @@ class UnionFind:
         for link in links:
             elt_link = map(self.item_to_element.get, link)
             self.element_links.append(elt_link)
+        # for each root: its elements, and the elements it must stay apart from
+        self.members = [{i} for i in range(self.size)]
+        self.conflicts = [set() for _ in range(self.size)]
+        for conflict in conflicts:
+            x, y = map(self.item_to_element.get, conflict)
+            if x is not None and y is not None and x != y:
+                self.conflicts[x].add(y)
+                self.conflicts[y].add(x)
         self._compute_components()
 
     # find the root element for given element
@@ -30,14 +40,17 @@ class UnionFind:
         return self.parent[x]
 
     def _union(self, root_x, root_y):
-        if root_x != root_y:
-            if self.rank[root_x] < self.rank[root_y]:
-                self.parent[root_x] = root_y
-            elif self.rank[root_x] > self.rank[root_y]:
-                self.parent[root_y] = root_x
-            else:
-                self.parent[root_y] = root_x
-                self.rank[root_x] += 1
+        if root_x == root_y:
+            return
+        if not self.conflicts[root_x].isdisjoint(self.members[root_y]):
+            return
+        if self.rank[root_x] < self.rank[root_y]:
+            root_x, root_y = root_y, root_x
+        elif self.rank[root_x] == self.rank[root_y]:
+            self.rank[root_x] += 1
+        self.parent[root_y] = root_x
+        self.members[root_x] |= self.members[root_y]
+        self.conflicts[root_x] |= self.conflicts[root_y]
 
     def _connect_elements(self):
         for link in self.element_links:

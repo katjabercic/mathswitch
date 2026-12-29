@@ -33,14 +33,14 @@ class Command(BaseCommand):
         )
 
     def _base_queryset(self, domain):
-        queryset = Item.objects.filter(source=Item.Source.WIKIDATA)
+        queryset = Item.objects.eligible().filter(source=Item.Source.WIKIDATA)
         if domain:
             queryset = queryset.filter(domain=domain)
         # Only items without metadata (null or empty)
         return queryset.filter(meta__isnull=True) | queryset.filter(meta="")
 
     def _has_meta_no_mathworld_queryset(self, domain):
-        queryset = Item.objects.filter(source=Item.Source.WIKIDATA)
+        queryset = Item.objects.eligible().filter(source=Item.Source.WIKIDATA)
         if domain:
             queryset = queryset.filter(domain=domain)
         # Has meta (not null/empty) but does not contain mathworld_id key

@@ -97,11 +97,9 @@ def import_source(name: str, limit: int):
 
         if not source_wikidata.SLURPERS:
             raise RuntimeError("No Wikidata slurpers enabled (IMPORT_MATH_ENTITIES)")
-        # Only the first query, one page of `limit` rows.
+        # Only the first query, at most `limit` items.
         slurper = source_wikidata.SLURPERS[0]
-        slurper.page_size = limit
-        original_fetch_pages = slurper.fetch_pages
-        slurper.fetch_pages = lambda: itertools.islice(original_fetch_pages(), 1)
+        slurper.limit = limit
         # save_items and save_links both call fetch_all; fetch once and reuse,
         # so the SPARQL endpoint is queried once (it rate-limits with 429s).
         fetched = slurper.fetch_all()
@@ -198,9 +196,9 @@ def run_checks(with_concepts: bool) -> bool:
     check("database is not empty", [] if Item.objects.exists() else ["no items"])
     check(
         "items with empty name",
-        Item.objects.filter(Q(name=None) | Q(name="")).values_list(
-            "source", "identifier"
-        ),
+        Item.objects.eligible()
+        .filter(Q(name=None) | Q(name=""))
+        .values_list("source", "identifier"),
     )
     check(
         "items with empty identifier",
@@ -245,7 +243,9 @@ def run_checks(with_concepts: bool) -> bool:
         print(f"\nConcepts: {Concept.objects.count()}")
         check(
             "items without a concept",
-            Item.objects.filter(concept=None).values_list("source", "identifier"),
+            Item.objects.eligible()
+            .filter(concept=None)
+            .values_list("source", "identifier"),
         )
         check(
             "concepts without items",

@@ -41,7 +41,7 @@ class AgdaUnimathSlurper:
                 if "wikidata" in json_item:
                     wd_id = json_item["wikidata"]
                     try:
-                        destinationItem = Item.objects.get(
+                        destinationItem = Item.objects.eligible().get(
                             source=Item.Source.WIKIDATA,
                             identifier=wd_id,
                         )

@@ -97,7 +97,7 @@ class BaseWdRawItem:
         return Item.objects.filter(source=self.source, identifier=self.identifier())
 
     def item_exists(self):
-        return self._get_item_queryset().exists()
+        return self._get_item_queryset().eligible().exists()
 
     def get_item(self) -> Optional[Item]:
         return self._get_item_queryset().first()

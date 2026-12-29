@@ -60,6 +60,9 @@ python web/manage.py import_wikidata
 make populate-db
 ```
 
+To try the import with a few items, use `python web/manage.py import_wikidata --limit 1`
+(at most one item per Wikidata query).
+
 
 
 If you ever want to repopulate the database, you can clear it using
@@ -67,6 +70,58 @@ If you ever want to repopulate the database, you can clear it using
 ```bash
 python web/manage.py clear_wikidata
 ```
+
+### Wikidata relationships
+
+Wikidata relationships between items ("studied by", "part of", "different from", …)
+are stored as `source item -> relationship -> target item`. `import_wikidata` loads
+them for the items it adds. For items that are already in the database, run:
+
+```bash
+python web/manage.py import_wikidata_relationships
+# OR
+make import-wikidata-relationships
+```
+
+Only missing relationships are added. Items that were already processed are skipped,
+so an interrupted run continues where it stopped.
+
+| Option | Meaning |
+| --- | --- |
+| `--limit N` | process at most N items |
+| `--batch-size N` | items per Wikidata query (default: `WIKIDATA_RELATIONSHIP_BATCH_SIZE`, 10) |
+| `--domain math\|phys` | only items of this domain |
+| `--item Q161172` | only this item, even if already processed (repeatable) |
+| `--force` | also check items that were already processed |
+
+Relationship targets we have not imported are stored as items with
+`is_reference=True`. They never become concepts and are not shown in the UI.
+
+Concept pages and search results list related concepts. A search also includes concepts
+studied by a field whose name starts with the query: `ring` finds what ring theory studies.
+
+#### Adding relationships to an existing (production) database
+
+Back up the database and set `MATHSWITCH_CONTACT_EMAIL` in `web/.env` first. After
+deploying the new code, run from the repo root, with the virtualenv active:
+
+```bash
+python web/manage.py migrate
+
+# try a few items first, then load the rest
+python web/manage.py import_wikidata_relationships --limit 100
+python web/manage.py import_wikidata_relationships --batch-size 50
+
+# rebuild the concepts, so that items marked "different from" are separated
+python web/manage.py clear_concepts && python web/manage.py compute_concepts
+```
+
+If the import logs `could not load`, run it again to retry the failed items before
+rebuilding the concepts. The site has no concepts from `clear_concepts` until
+`compute_concepts` finishes.
+
+When different concepts share a name, one keeps the plain URL (`/concept/lattice`)
+and the others get an identifier (`/concept/lattice-q1096885`).
 
 ### To run the categorizer
 The categorizer is setup to work with several models, divided into free and paid.

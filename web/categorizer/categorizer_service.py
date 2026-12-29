@@ -88,7 +88,9 @@ class CategorizerService:
 
         skipped = len(fully_processed_ids)
 
-        queryset = Item.objects.filter(domain=domain) if domain else Item.objects.all()
+        queryset = Item.objects.eligible()
+        if domain:
+            queryset = queryset.filter(domain=domain)
         if source:
             queryset = queryset.filter(source=source)
         if no_mathworld_id:

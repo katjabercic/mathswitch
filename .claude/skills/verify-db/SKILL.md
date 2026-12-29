@@ -42,7 +42,7 @@ The imports use the network. Pick the sources the change touches, not all of the
 | --- | --- | --- |
 | `hog` | fast | |
 | `agda` | fast | downloads the full concept index, saves only N. Links to Wikidata only if Wikidata items exist, so `Item WD … does not exist` warnings are expected without `--source wikidata` first. |
-| `wikidata` | slow | uses only the first query, one page of N rows (fetched once, reused for `save_links`). The SPARQL endpoint often returns 500/504/429 even for small limits, because the query sorts the whole result set before `LIMIT`; the slurper retries for about 2 minutes, then gives up with 0 items and "database is not empty" fails. Report that as an external failure, not a bug. Run it in the background. |
+| `wikidata` | medium | uses only the first query, at most N items (fetched once, reused for `save_links`), and loads their relationships. The SPARQL endpoint can return 500/504/429; the slurper retries, then gives up with 0 items and "database is not empty" fails. Report that as an external failure, not a bug. |
 | `lmfdb` | needs `lmf` | needs the `lmf` package and access to the LMFDB database. |
 | `oeis` | medium | downloads the full names file. Only creates items whose name matches an existing item, so put it **after** another source; alone it imports 0 items. |
 

@@ -1,0 +1,13 @@
+{% if related %}
+  <h3>Related concepts</h3>
+  {% for group in related %}
+    <details{% if group.concepts|length <= 20 %} open{% endif %}>
+      <summary>{{ group.name }} ({{ group.concepts|length }})</summary>
+      <ul>
+        {% for concept in group.concepts %}
+          <li><a href="/concept/{{ concept.normal_name }}">{{ concept.display_name }}</a></li>
+        {% endfor %}
+      </ul>
+    </details>
+  {% endfor %}
+{% endif %}

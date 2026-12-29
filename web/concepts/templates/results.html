@@ -8,8 +8,10 @@
 
 <ul id="results">
   {% for concept in results %}
-    <li><a href="/concept/{{ concept.normal_name }}">{{ concept.display_name }}</a></li>
+    <li><a href="/concept/{{ concept.normal_name }}">{{ concept.display_name }}</a>{% if concept.description %} – {{ concept.description }}{% endif %}</li>
   {% endfor %}
 </ul>
+
+{% include "related.html" %}
 
 {% endblock %}

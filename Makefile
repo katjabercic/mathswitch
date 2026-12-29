@@ -26,6 +26,9 @@ start:
 import-wikidata:
 	python ./web/manage.py import_wikidata
 
+import-wikidata-relationships:
+	python ./web/manage.py import_wikidata_relationships
+
 clear-db:
 	python ./web/manage.py clear_wikidata
 
