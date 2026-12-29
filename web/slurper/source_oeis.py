@@ -189,7 +189,8 @@ class OeisSlurper:
     def _load_other_sources_items_by_name(self) -> dict[str, list[Item]]:
         items_by_name = defaultdict(list)
         other_items = (
-            Item.objects.exclude(source=self.source)
+            Item.objects.eligible()
+            .exclude(source=self.source)
             .exclude(name=None)
             .only("id", "source", "identifier", "name")
         )

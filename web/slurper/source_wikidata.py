@@ -5,7 +5,9 @@ import urllib.parse
 import requests
 from concepts.models import Item
 from django.db.utils import IntegrityError
+from slurper.source_wikidata_relationships import WD_RELATIONSHIP_SLURPER
 from slurper.wd_raw_item import WD_OTHER_SOURCES, BaseWdRawItem
+from slurper.wikidata_service import get_headers, run_sparql_query
 
 from web.settings import (
     IMPORT_MATH_ENTITIES,
@@ -86,8 +88,6 @@ EXCLUDED_CATEGORIES = KNOWN_EXCLUDED_CATEGORIES + RESULT_EXCLUDED_CATEGORIES
 
 
 class WikidataSlurper:
-    SPARQL_URL = "https://query.wikidata.org/sparql"
-
     SPARQL_QUERY_OPTIONS = (
         """
   OPTIONAL
@@ -158,53 +158,7 @@ ORDER BY ?item
 
     def fetch_page(self, offset):
         query = self.base_query + f"LIMIT {self.page_size} OFFSET {offset}\n"
-        headers = self.get_headers()
-        retry_delays = [5, 10, 30, 60]
-        max_retries = len(retry_delays) + 1
-        for attempt in range(max_retries):
-            try:
-                response = requests.get(
-                    self.SPARQL_URL,
-                    params={"format": "json", "query": query},
-                    headers=headers,
-                    timeout=(10, 120),
-                )
-                if response.status_code in (429, 500, 502, 503, 504):
-                    if attempt < max_retries - 1:
-                        delay = retry_delays[attempt]
-                        logging.info(
-                            f"[{self.source.label}] retryable status "
-                            f"{response.status_code}, "
-                            f"waiting {delay}s..."
-                        )
-                        time.sleep(delay)
-                        continue
-                    else:
-                        logging.error(
-                            f"[{self.source.label}] giving up after "
-                            f"{max_retries} attempts "
-                            f"(status {response.status_code})"
-                        )
-                        return []
-
-                response.raise_for_status()
-                return response.json()["results"]["bindings"]
-
-            except requests.exceptions.RequestException as e:
-                if attempt < max_retries - 1:
-                    delay = retry_delays[attempt]
-                    logging.info(
-                        f"[{self.source.label}] request failed ({e}), "
-                        f"retrying in {delay}s..."
-                    )
-                    time.sleep(delay)
-                else:
-                    logging.error(
-                        f"[{self.source.label}] giving up after "
-                        f"{max_retries} attempts: {e}"
-                    )
-                    return []
-        return []
+        return run_sparql_query(query, self.source.label) or []
 
     def fetch_pages(self):
         """Yield one page of raw JSON results at a time."""
@@ -232,11 +186,7 @@ ORDER BY ?item
             time.sleep(1)
 
     def get_headers(self):
-        return {
-            "User-Agent": f"MathSwitch/1.0 ({MATHSWITCH_CONTACT_EMAIL})",
-            "Accept": "application/json",
-            "Accept-Language": "en-US,en;q=0.9",
-        }
+        return get_headers()
 
     def fetch_article(self, json_item, index=None, total=None):
         global _missing_email_logged
@@ -388,10 +338,14 @@ ORDER BY ?item
     def save_items(self):
         raw_data = self.fetch_all()
         total_saved = 0
+        new_wikidata_items = []
         for item in self._get_items_from_page(raw_data):
             try:
+                item.take_over_reference()
                 item.save()
                 total_saved += 1
+                if item.source == Item.Source.WIKIDATA:
+                    new_wikidata_items.append(item)
             except IntegrityError:
                 logging.info(
                     f"Item {item.source} {item.identifier} is already in the database."
@@ -399,6 +353,7 @@ ORDER BY ?item
         logging.info(
             f"[{self.source.label}] save_items finished: {total_saved} items total."
         )
+        WD_RELATIONSHIP_SLURPER.save_relationships(new_wikidata_items)
 
     def save_links(self):
         raw_data = self.fetch_all()

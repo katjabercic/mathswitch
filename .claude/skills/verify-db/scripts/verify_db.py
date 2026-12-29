@@ -198,9 +198,9 @@ def run_checks(with_concepts: bool) -> bool:
     check("database is not empty", [] if Item.objects.exists() else ["no items"])
     check(
         "items with empty name",
-        Item.objects.filter(Q(name=None) | Q(name="")).values_list(
-            "source", "identifier"
-        ),
+        Item.objects.eligible()
+        .filter(Q(name=None) | Q(name=""))
+        .values_list("source", "identifier"),
     )
     check(
         "items with empty identifier",
@@ -245,7 +245,9 @@ def run_checks(with_concepts: bool) -> bool:
         print(f"\nConcepts: {Concept.objects.count()}")
         check(
             "items without a concept",
-            Item.objects.filter(concept=None).values_list("source", "identifier"),
+            Item.objects.eligible()
+            .filter(concept=None)
+            .values_list("source", "identifier"),
         )
         check(
             "concepts without items",

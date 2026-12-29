@@ -1,3 +1,5 @@
+from collections import Counter
+
 from concepts.models import Concept, Item
 from concepts.utils import normalize_concept_name
 from django.shortcuts import get_object_or_404, redirect, render
@@ -10,7 +12,7 @@ def _concepts_in_scope():
 
 
 def _items_in_scope():
-    return Item.objects.filter(domain__in=UI_DOMAINS)
+    return Item.objects.eligible().filter(domain__in=UI_DOMAINS)
 
 
 def concept(request, name):
@@ -38,9 +40,12 @@ def concept(request, name):
 
 
 def home(request):
-    autocomplete_names = [
-        c.display_name for c in _concepts_in_scope() if c.normal_name is not None
-    ]
+    # different concepts can share a name: suggest it once
+    autocomplete_names = list(
+        dict.fromkeys(
+            c.display_name for c in _concepts_in_scope() if c.normal_name is not None
+        )
+    )
     items = _items_in_scope()
     context = {
         "concepts": autocomplete_names,
@@ -80,10 +85,20 @@ def redirect_item_to_concept(request, source, identifier):
 
 def results(request, query):
     concepts = _concepts_in_scope().search(query)
+    name_counts = Counter(concept.display_name.casefold() for concept in concepts)
     context = {
         "query": query,
         "results": [
-            {"normal_name": concept.normal_name, "display_name": concept.display_name}
+            {
+                "normal_name": concept.normal_name,
+                "display_name": concept.display_name,
+                # tells apart different concepts that share a name
+                "description": (
+                    concept.description
+                    if name_counts[concept.display_name.casefold()] > 1
+                    else None
+                ),
+            }
             for concept in concepts
         ],
     }
