@@ -1,17 +1,9 @@
-import argparse
-
 from concepts.models import Item
 from django.core.management.base import BaseCommand
 from slurper.source_wikidata_relationships import WD_RELATIONSHIP_SLURPER
+from slurper.utils import positive_int
 
 from web.settings import WIKIDATA_RELATIONSHIP_BATCH_SIZE
-
-
-def positive_int(value):
-    number = int(value)
-    if number < 1:
-        raise argparse.ArgumentTypeError("must be at least 1")
-    return number
 
 
 class Command(BaseCommand):

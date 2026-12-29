@@ -26,6 +26,7 @@ KNOWN_EXCLUDED_CATEGORIES = [
     "wd:Q21199",
     # positive integers
     "wd:Q28920044",
+    "wd:Q16317911",
     # countries
     "wd:Q6256",
     # philosophical concepts
@@ -76,20 +77,59 @@ RESULT_EXCLUDED_CATEGORIES = _load_excluded_categories_from_results()
 EXCLUDED_CATEGORIES = KNOWN_EXCLUDED_CATEGORIES + RESULT_EXCLUDED_CATEGORIES
 
 
-# These are added to every query:
-#   - Optional image: Fetches image if available
-#   - Optional Wikipedia link: Gets English Wikipedia article
-#   - Excludes natural numbers (FILTER NOT EXISTS)
-#   - Excludes humans (FILTER NOT EXISTS)
-#   - Label service: Automatically fetches English labels and descriptions
-#
-#   The class fetches mathematical concepts from Wikidata while
-#   filtering out unwanted items like people and natural numbers.
-
-
 class WikidataSlurper:
-    SPARQL_QUERY_OPTIONS = (
-        """
+    """Fetches concepts from Wikidata in two steps.
+
+    1. ``fetch_ids`` finds the matching items, without humans and the excluded
+       categories.
+    2. ``fetch_details`` loads label, description, aliases, image, Wikipedia
+       article and external identifiers for one batch of items.
+
+    Doing both in one query exceeds the 60 s limit of the Wikidata endpoint.
+    """
+
+    # Every failed batch has already been retried.
+    MAX_CONSECUTIVE_FAILURES = 3
+
+    def __init__(self, source, query, domain=Item.Domain.MATHEMATICS):
+        self.source = source
+        self.domain = domain
+        self.query = query
+        self.page_size = WIKIDATA_PAGE_SIZE
+        self.limit = None
+
+    def build_ids_query(self):
+        return (
+            "SELECT DISTINCT ?item WHERE {"
+            + self.query
+            + """
+  FILTER NOT EXISTS {
+    VALUES ?excludedType { """
+            + " ".join(EXCLUDED_CATEGORIES)
+            + """ }
+    ?item wdt:P31 ?excludedType .
+  }
+  # except for humans
+  FILTER NOT EXISTS { ?item wdt:P31 wd:Q5 . }
+}
+"""
+        )
+
+    def build_details_query(self, ids):
+        return (
+            """
+SELECT
+  DISTINCT ?item ?itemLabel ?itemDescription ?image ?wp_en
+  (GROUP_CONCAT(DISTINCT ?itemAltLabel; separator=", ") AS ?aliases)
+ """
+            + self._sparql_source_vars_select()
+            + """
+WHERE {
+  VALUES ?item { """
+            + " ".join(f"wd:{identifier}" for identifier in ids)
+            + " }\n"
+            + self._sparql_source_vars_triples()
+            + """
   OPTIONAL
   { ?item wdt:P18 ?image . }
   OPTIONAL
@@ -100,39 +140,9 @@ class WikidataSlurper:
   }
   OPTIONAL
   { ?item skos:altLabel ?itemAltLabel . FILTER (lang(?itemAltLabel) = "en") }
-  # except for natural numbers and positive integers
-  FILTER NOT EXISTS {
-    VALUES ?excludedType { """
-        + " ".join(EXCLUDED_CATEGORIES)
-        + """ }
-    ?item wdt:P31 ?excludedType .
-  }
-  # except for humans
-  FILTER NOT EXISTS{ ?item wdt:P31 wd:Q5 . }
   # collect the label and description
   SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
 }
-"""
-    )
-
-    def __init__(self, source, query, domain=Item.Domain.MATHEMATICS):
-        self.source = source
-        self.domain = domain
-        self.page_size = WIKIDATA_PAGE_SIZE
-        self.base_query = (
-            """
-SELECT
-  DISTINCT ?item ?itemLabel ?itemDescription ?image ?wp_en
-  (GROUP_CONCAT(DISTINCT ?itemAltLabel; separator=", ") AS ?aliases)
- """
-            + self._sparql_source_vars_select()
-            + """
-WHERE {
-"""
-            + query
-            + self._sparql_source_vars_triples()
-            + self.SPARQL_QUERY_OPTIONS
-            + """
 GROUP BY ?item ?itemLabel ?itemDescription ?image ?wp_en """
             + " ".join([f"?{src['json_key']}" for src in WD_OTHER_SOURCES.values()])
             + """
@@ -156,34 +166,51 @@ ORDER BY ?item
 
         return "\n".join(map(to_triple, WD_OTHER_SOURCES.values()))
 
-    def fetch_page(self, offset):
-        query = self.base_query + f"LIMIT {self.page_size} OFFSET {offset}\n"
-        return run_sparql_query(query, self.source.label) or []
+    def fetch_ids(self):
+        """Return the identifiers of all matching items, or None on failure."""
+        rows = run_sparql_query(self.build_ids_query(), self.source.label)
+        if rows is None:
+            return None
+        ids = {row["item"]["value"].split("/")[-1] for row in rows}
+        return sorted(ids, key=lambda identifier: int(identifier[1:]))[: self.limit]
+
+    def fetch_details(self, ids):
+        """Return raw JSON results for the given items, or None on failure."""
+        return run_sparql_query(self.build_details_query(ids), self.source.label)
 
     def fetch_pages(self):
         """Yield one page of raw JSON results at a time."""
-        offset = 0
-        page = 1
-        while True:
-            logging.info(
-                f"[{self.source.label}] fetching page {page} "
-                f"(offset={offset}, limit={self.page_size})..."
-            )
-            data = self.fetch_page(offset)
-            if not data:
-                logging.info(
-                    f"[{self.source.label}] page {page} returned 0 items, done."
+        ids = self.fetch_ids()
+        if ids is None:
+            logging.error(f"[{self.source.label}] could not find items, skipping.")
+            return
+        logging.info(f"[{self.source.label}] found {len(ids)} items.")
+        failures = 0
+        for start in range(0, len(ids), self.page_size):
+            if start:
+                time.sleep(1)
+            end = start + self.page_size
+            batch = ids[start:end]
+            data = self.fetch_details(batch)
+            if data is None:
+                logging.error(
+                    f"[{self.source.label}] could not load {len(batch)} items "
+                    f"({batch[0]} to {batch[-1]})."
                 )
-                break
+                failures += 1
+                if failures == self.MAX_CONSECUTIVE_FAILURES:
+                    logging.error(
+                        f"[{self.source.label}] stopping after {failures} failed "
+                        f"batches in a row; "
+                        f"{max(len(ids) - end, 0)} items not attempted."
+                    )
+                    return
+                continue
+            failures = 0
             logging.info(
-                f"[{self.source.label}] page {page} returned {len(data)} items."
+                f"[{self.source.label}] loaded {start + len(batch)}/{len(ids)} items."
             )
             yield data
-            if len(data) < self.page_size:
-                break
-            offset += self.page_size
-            page += 1
-            time.sleep(1)
 
     def get_headers(self):
         return get_headers()

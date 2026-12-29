@@ -60,6 +60,9 @@ python web/manage.py import_wikidata
 make populate-db
 ```
 
+To try the import with a few items, use `python web/manage.py import_wikidata --limit 1`
+(at most one item per Wikidata query).
+
 
 
 If you ever want to repopulate the database, you can clear it using

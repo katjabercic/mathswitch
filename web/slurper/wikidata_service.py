@@ -23,9 +23,10 @@ def run_sparql_query(query: str, label: str) -> Optional[list[dict]]:
     max_retries = len(RETRY_DELAYS) + 1
     for attempt in range(max_retries):
         try:
-            response = requests.get(
+            # POST, because a query that lists many items is too long for a URL
+            response = requests.post(
                 SPARQL_URL,
-                params={"format": "json", "query": query},
+                data={"format": "json", "query": query},
                 headers=get_headers(),
                 timeout=(10, 120),
             )

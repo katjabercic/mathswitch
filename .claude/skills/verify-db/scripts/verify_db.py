@@ -97,11 +97,9 @@ def import_source(name: str, limit: int):
 
         if not source_wikidata.SLURPERS:
             raise RuntimeError("No Wikidata slurpers enabled (IMPORT_MATH_ENTITIES)")
-        # Only the first query, one page of `limit` rows.
+        # Only the first query, at most `limit` items.
         slurper = source_wikidata.SLURPERS[0]
-        slurper.page_size = limit
-        original_fetch_pages = slurper.fetch_pages
-        slurper.fetch_pages = lambda: itertools.islice(original_fetch_pages(), 1)
+        slurper.limit = limit
         # save_items and save_links both call fetch_all; fetch once and reuse,
         # so the SPARQL endpoint is queried once (it rate-limits with 429s).
         fetched = slurper.fetch_all()
