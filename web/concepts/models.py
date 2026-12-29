@@ -2,7 +2,8 @@ import logging
 from collections import defaultdict
 
 from concepts.utils import (
-    UnionFind,
+    extend_normal_name,
+    group_same_concepts,
     humanize_concept_name,
     normalize_concept_name,
     search_variants,
@@ -72,21 +73,24 @@ class Concept(models.Model):
         """
         return humanize_concept_name(self.name)
 
+    def other_meanings(self):
+        """Other concepts with the same name, whose URL has an added suffix."""
+        slug = normalize_concept_name(self.name)
+        if not slug:
+            return []
+        candidates = (
+            Concept.objects.filter(
+                Q(normal_name=slug) | Q(normal_name__startswith=f"{slug}-")
+            )
+            .exclude(pk=self.pk)
+            .order_by("normal_name")
+        )
+        return [c for c in candidates if normalize_concept_name(c.name) == slug]
+
 
 class LinkQuerySet(models.QuerySet):
-    def same_name_last(self):
-        """Links stated by a source before those that only compare names."""
-        return self.annotate(
-            is_same_name=models.Case(
-                models.When(label=Link.Label.NAME_EQ, then=1),
-                default=0,
-                output_field=models.IntegerField(),
-            )
-        ).order_by("is_same_name", "id")
-
-    def to_tuples(self):
-        for link in self:
-            yield (link.source, link.destination)
+    def id_pairs(self):
+        return self.values_list("source_id", "destination_id")
 
 
 class ItemQuerySet(models.QuerySet):
@@ -110,65 +114,86 @@ class ItemQuerySet(models.QuerySet):
             items = items.filter(relationships_synced_at__isnull=True)
         return items.only("id", "source", "identifier", "domain").order_by("id")
 
-    def create_singleton_concepts(self):
-        different = ItemRelationship.objects.different_item_ids()
-        for item in self:
-            self._assign_concept(item.to_concept(), [item], different)
-
     def create_concepts(self):
-        def take_first(lst):
-            return next(filter(lambda x: x is not None, lst), None)
-
-        relationships = ItemRelationship.objects.different_from()
-        different = relationships.different_item_ids()
-        components = UnionFind(
-            self.all(),
-            Link.objects.same_name_last().to_tuples(),
-            conflicts=relationships.to_tuples(),
+        """Group the items into new concepts (see ``group_same_concepts``)."""
+        items = {
+            item.pk: item for item in self.defer("article_text", "keywords", "meta")
+        }
+        groups = group_same_concepts(
+            items,
+            links=Link.objects.exclude(label=Link.Label.NAME_EQ).id_pairs(),
+            same_name=[
+                *Link.objects.filter(label=Link.Label.NAME_EQ).id_pairs(),
+                *self._same_normal_name_pairs(items.values()),
+            ],
+            anchors=[
+                pk for pk, item in items.items() if item.source == Item.Source.WIKIDATA
+            ],
+            conflicts=ItemRelationship.objects.different_from().id_pairs(),
         )
-        for concept_items in components.get_item_components(sort_key=Item.Source.key()):
-            name = take_first([item.name for item in concept_items])
-            new_concept = Concept(
-                name=name,
-                normal_name=normalize_concept_name(name),
-                description=take_first([item.description for item in concept_items]),
-                domain=(
-                    take_first([item.domain for item in concept_items])
-                    or Domain.MATHEMATICS
-                ),
+        source_key = Item.Source.key()
+        groups = [
+            sorted(
+                (items[pk] for pk in group),
+                key=lambda item: (source_key(item), item.numeric_identifier, item.pk),
             )
-            self._assign_concept(new_concept, concept_items, different)
+            for group in groups
+        ]
+        # When concepts share a name, the first one gets the plain URL: prefer
+        # mathematics, then Wikidata, then more sources, then the older item.
+        groups.sort(
+            key=lambda group: (
+                group[0].domain != Domain.MATHEMATICS,
+                group[0].source != Item.Source.WIKIDATA,
+                -len(group),
+                group[0].numeric_identifier,
+                group[0].pk,
+            )
+        )
+        used_names = set()
+        concepts = []
+        for group in groups:
+            concept = self._build_concept(group, used_names)
+            used_names.add(concept.normal_name)
+            concepts.append(concept)
+        concepts = Concept.objects.bulk_create(concepts, batch_size=1000)
+        for concept, group in zip(concepts, groups):
+            for item in group:
+                item.concept = concept
+        Item.objects.bulk_update(items.values(), ["concept"], batch_size=1000)
 
     @staticmethod
-    def _assign_concept(concept, items, different):
-        """Put ``items`` in ``concept``, or in the existing concept of that name.
-
-        If the existing concept has an item that is different from ``items``
-        (see ``different_item_ids``), the new one is kept apart under a name
-        extended with the identifier of its first item.
-        """
-
-        def find_existing():
-            return Concept.objects.filter(normal_name=concept.normal_name).first()
-
-        existing = find_existing()
-        different_ids = set().union(*(different.get(item.pk, ()) for item in items))
-        if (
-            existing
-            and different_ids
-            and Item.objects.filter(concept=existing, pk__in=different_ids).exists()
-        ):
-            suffix = normalize_concept_name(items[0].identifier)
-            concept.normal_name = f"{concept.normal_name}-{suffix}"
-            existing = find_existing()
-        if existing:
-            logging.warning(f" A concept named '{concept.name}' already exists.")
-            concept = existing
-        else:
-            concept.save()
+    def _same_normal_name_pairs(items):
+        first_items = {}
         for item in items:
-            item.concept = concept
-            item.save(update_fields=["concept"])
+            normal_name = normalize_concept_name(item.name)
+            if normal_name:
+                yield first_items.setdefault(normal_name, item.pk), item.pk
+
+    @staticmethod
+    def _build_concept(items, used_names):
+        def take_first(values):
+            return next((value for value in values if value is not None), None)
+
+        name = take_first(item.name for item in items)
+        slug = normalize_concept_name(name)
+        normal_name = slug
+        if not slug or slug in used_names:
+            first = items[0]
+            suffix = (
+                normalize_concept_name(first.identifier)
+                if first.source == Item.Source.WIKIDATA
+                else first.source.lower()
+            )
+            normal_name = extend_normal_name(slug, suffix)
+            if normal_name in used_names:
+                normal_name = extend_normal_name(slug, f"{suffix}-{first.pk}")
+        return Concept(
+            name=name,
+            normal_name=normal_name,
+            description=take_first(item.description for item in items),
+            domain=items[0].domain,
+        )
 
 
 class Item(models.Model):
@@ -230,6 +255,13 @@ class Item(models.Model):
     class Meta:
         ordering = ["name", "source", "identifier"]
         unique_together = ["source", "identifier"]
+
+    @property
+    def numeric_identifier(self):
+        """The number in a Wikidata identifier (older items have lower ones)."""
+        digits = self.identifier[1:]
+        is_wikidata = self.source == Item.Source.WIKIDATA
+        return int(digits) if is_wikidata and digits.isdecimal() else 0
 
     def take_over_reference(self):
         """Make saving this new item fill in its reference item, if there is one.
@@ -360,16 +392,6 @@ class ItemRelationshipQuerySet(models.QuerySet):
             relationship__identifier=Relationship.WD_DIFFERENT_FROM,
         )
 
-    def different_item_ids(self):
-        """Map each item id to the ids of the items it is different from."""
-        different = defaultdict(set)
-        pairs = self.different_from().values_list("source_item_id", "target_item_id")
-        for source_id, target_id in pairs:
-            if source_id != target_id:
-                different[source_id].add(target_id)
-                different[target_id].add(source_id)
-        return different
-
     def related_concepts(self, concepts, domains):
         """Concepts related to ``concepts``, in either direction.
 
@@ -405,9 +427,8 @@ class ItemRelationshipQuerySet(models.QuerySet):
                 related[concept_id][label][normal_name] = humanize_concept_name(name)
         return related
 
-    def to_tuples(self):
-        for relationship in self.select_related("source_item", "target_item"):
-            yield (relationship.source_item, relationship.target_item)
+    def id_pairs(self):
+        return self.values_list("source_item_id", "target_item_id")
 
 
 class ItemRelationship(models.Model):

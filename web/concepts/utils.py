@@ -1,78 +1,86 @@
-from typing import Any, Dict, List, Tuple
+from collections import defaultdict
 from urllib.parse import unquote
 
 from unidecode import unidecode
 
 
 class UnionFind:
-    def __init__(self, items, links, conflicts=()):
-        """Initialize union-find with a list of items
-        and a list of links given as pairs of items.
+    """Groups elements that describe the same thing.
 
-        Items in a ``conflicts`` pair never end up in the same component: a link
-        that would join them is ignored, so earlier links take precedence."""
-        self.item_to_element: Dict[Any, int] = {}
-        self.components: Dict[int, List[int]] = {}
-        self.element_links: List[Tuple[int, int]] = []
-        self.size = len(items)
-        self.item_list = list(items)
-        self.parent = [i for i in range(self.size)]
-        self.rank = [0] * self.size
-        for i, item in enumerate(self.item_list):
-            self.item_to_element[item] = i
-        for link in links:
-            elt_link = map(self.item_to_element.get, link)
-            self.element_links.append(elt_link)
-        # for each root: its elements, and the elements it must stay apart from
-        self.members = [{i} for i in range(self.size)]
-        self.conflicts = [set() for _ in range(self.size)]
-        for conflict in conflicts:
-            x, y = map(self.item_to_element.get, conflict)
-            if x is not None and y is not None and x != y:
+    ``conflicts`` are pairs that must never end up in the same group; a union
+    that would join them is ignored.
+    """
+
+    def __init__(self, elements, conflicts=()):
+        self.parent = {element: element for element in elements}
+        # for each root: its elements, and those it must stay apart from
+        self.members = {element: {element} for element in self.parent}
+        self.conflicts = defaultdict(set)
+        for x, y in conflicts:
+            if x in self.parent and y in self.parent and x != y:
                 self.conflicts[x].add(y)
                 self.conflicts[y].add(x)
-        self._compute_components()
 
-    # find the root element for given element
-    def _find_representative(self, x):
-        if self.parent[x] != x:
-            self.parent[x] = self._find_representative(self.parent[x])
-        return self.parent[x]
+    def find(self, x):
+        while self.parent[x] != x:
+            self.parent[x] = self.parent[self.parent[x]]
+            x = self.parent[x]
+        return x
 
-    def _union(self, root_x, root_y):
-        if root_x == root_y:
+    def union(self, x, y):
+        x, y = self.find(x), self.find(y)
+        if x == y or not self.conflicts[x].isdisjoint(self.members[y]):
             return
-        if not self.conflicts[root_x].isdisjoint(self.members[root_y]):
-            return
-        if self.rank[root_x] < self.rank[root_y]:
-            root_x, root_y = root_y, root_x
-        elif self.rank[root_x] == self.rank[root_y]:
-            self.rank[root_x] += 1
-        self.parent[root_y] = root_x
-        self.members[root_x] |= self.members[root_y]
-        self.conflicts[root_x] |= self.conflicts[root_y]
+        if len(self.members[x]) < len(self.members[y]):
+            x, y = y, x
+        self.parent[y] = x
+        self.members[x] |= self.members.pop(y)
+        self.conflicts[x] |= self.conflicts.pop(y, set())
 
-    def _connect_elements(self):
-        for link in self.element_links:
-            roots = map(self._find_representative, link)
-            self._union(*roots)
+    def groups(self):
+        return list(self.members.values())
 
-    def _compute_components(self):
-        self._connect_elements()
-        for i in range(self.size):
-            root = self._find_representative(i)
-            if root not in self.components:
-                self.components[root] = [i]
-            else:
-                self.components[root].append(i)
 
-    def get_item_components(self, sort_key):
-        def elements_to_sorted_items(elements: List[int]):
-            items = list(map(lambda e: self.item_list[e], elements))
-            items.sort(key=sort_key)
-            return items
+def group_same_concepts(items, links, same_name, anchors, conflicts=()):
+    """Group ``items`` that describe the same concept.
 
-        return list(map(elements_to_sorted_items, self.components.values()))
+    ``links`` are pairs that a source says are the same. ``same_name`` pairs only
+    share a name, which is weaker: every one of the ``anchors`` (Wikidata items)
+    is a thing of its own, so a name never joins two groups with an anchor. A
+    group without an anchor joins the one group with an anchor that shares its
+    name, and stays apart if there are several, as its meaning is ambiguous.
+    """
+    union_find = UnionFind(items, conflicts)
+
+    def known(pairs):
+        return [p for p in pairs if all(x in union_find.parent for x in p)]
+
+    for x, y in known(links):
+        union_find.union(x, y)
+
+    anchored = {union_find.find(anchor) for anchor in anchors}
+    to_anchored = []
+    for x, y in known(same_name):
+        # unanchored groups join only each other here, so ``anchored`` stays valid
+        x_anchored = union_find.find(x) in anchored
+        y_anchored = union_find.find(y) in anchored
+        if not x_anchored and not y_anchored:
+            union_find.union(x, y)
+        elif x_anchored != y_anchored:
+            to_anchored.append((x, y) if y_anchored else (y, x))
+
+    candidates = defaultdict(set)
+    for x, anchored_item in to_anchored:
+        candidates[union_find.find(x)].add(union_find.find(anchored_item))
+    for group, anchored_groups in candidates.items():
+        if len(anchored_groups) == 1:
+            union_find.union(group, anchored_groups.pop())
+    return union_find.groups()
+
+
+def extend_normal_name(slug: str, suffix: str) -> str:
+    """Append ``suffix`` to a slug, within the 200 characters of ``normal_name``."""
+    return f"{slug[:199 - len(suffix)]}-{suffix}".lstrip("-")
 
 
 def normalize_concept_name(name: str) -> str:

@@ -10,6 +10,14 @@
   {% for item in concept.items %}
     <a href="{{ item.url }}">{{ item.source }}: {{ item.display_name }}</a> <br>
   {% endfor %}
+  {% if other_meanings %}
+    <h3>Other meanings</h3>
+    <ul id="other-meanings">
+      {% for other in other_meanings %}
+        <li><a href="/concept/{{ other.normal_name }}">{{ other.display_name }}</a>{% if other.description %} – {{ other.description }}{% endif %}</li>
+      {% endfor %}
+    </ul>
+  {% endif %}
   {% include "related.html" %}
   {% if search_query %}
     <p><a href="/results/{{ search_query }}">Other search results for “{{ concept.display_name }}”</a></p>
